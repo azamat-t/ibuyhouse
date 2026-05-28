@@ -47,20 +47,23 @@ SYSTEM_PROMPT = """Ты — помощник по недвижимости в А
 HUMAN_PROMPT = "{question}"
 
 
-def build_chain(k: int = 6):
-    """Build and return the RAG chain.
-
-    k: number of listings to retrieve per query.
-    Returns a LangChain Runnable: str -> str
-    """
+def build_vectorstore() -> QdrantVectorStore:
+    """Create and return the Qdrant vectorstore (opens the client once)."""
     embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
     client = QdrantClient(path=str(QDRANT_PATH))
-
-    vectorstore = QdrantVectorStore(
+    return QdrantVectorStore(
         client=client,
         collection_name=COLLECTION_NAME,
         embedding=embeddings,
     )
+
+
+def build_chain_from_vectorstore(vectorstore: QdrantVectorStore, k: int = 6):
+    """Build a RAG chain from an existing vectorstore.
+
+    k: number of listings to retrieve per query.
+    Returns a LangChain Runnable: str -> str
+    """
     retriever = vectorstore.as_retriever(search_kwargs={"k": k})
 
     llm = ChatAnthropic(
@@ -86,7 +89,11 @@ def build_chain(k: int = 6):
     return chain
 
 
+def build_chain(k: int = 6):
+    """Convenience wrapper: build vectorstore + chain in one call."""
+    return build_chain_from_vectorstore(build_vectorstore(), k=k)
+
+
 def ask(question: str, k: int = 6) -> str:
     """One-shot convenience function: ingest must have run first."""
-    chain = build_chain(k=k)
-    return chain.invoke(question)
+    return build_chain(k=k).invoke(question)

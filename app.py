@@ -10,20 +10,18 @@ Tabs:
   3. Voice       — Upload audio → Whisper STT → RAG pipeline
 """
 
-import json
 import os
-import statistics
-import tempfile
 from pathlib import Path
 
 import pandas as pd
+import requests
 import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
 
 ROOT = Path(__file__).parent
-LISTINGS_PATH = ROOT / "korter_listings.json"
+API_BASE = os.getenv("API_BASE", "http://localhost:8000")
 
 st.set_page_config(
     page_title="Korter Almaty — Поиск новостроек",
@@ -31,18 +29,30 @@ st.set_page_config(
     layout="wide",
 )
 
-# ── Cached resources ──────────────────────────────────────────────────────────
+# ── API helpers ───────────────────────────────────────────────────────────────
 
-@st.cache_resource(show_spinner="Подключение к базе данных Qdrant...")
-def get_rag_chain(k: int):
-    from rag.chain import build_chain
-    return build_chain(k=k)
+def api_chat(question: str, k: int) -> str:
+    r = requests.post(f"{API_BASE}/api/chat", json={"question": question, "k": k}, timeout=60)
+    r.raise_for_status()
+    return r.json()["answer"]
 
 
-@st.cache_data
-def load_listings() -> list[dict]:
-    with open(LISTINGS_PATH, encoding="utf-8") as f:
-        return json.load(f)
+@st.cache_data(ttl=300)
+def api_stats() -> dict:
+    r = requests.get(f"{API_BASE}/api/stats", timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def api_voice(file_bytes: bytes, filename: str, k: int) -> dict:
+    r = requests.post(
+        f"{API_BASE}/api/voice",
+        files={"file": (filename, file_bytes)},
+        params={"k": k},
+        timeout=120,
+    )
+    r.raise_for_status()
+    return r.json()
 
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -113,8 +123,7 @@ with tab_chat:
 
         with st.chat_message("assistant"):
             with st.spinner("Ищу подходящие ЖК…"):
-                chain = get_rag_chain(k)
-                answer = chain.invoke(query)
+                answer = api_chat(query, k)
             st.markdown(answer)
 
         st.session_state.messages.append({"role": "assistant", "content": answer})
@@ -129,15 +138,21 @@ with tab_stats:
     st.subheader("Рынок новостроек Алматы")
     st.caption("Данные scraped с korter.kz · 242 объекта")
 
-    listings = load_listings()
+    try:
+        stats = api_stats()
+    except Exception as e:
+        st.error(f"Не удалось загрузить статистику с API сервера: {e}")
+        st.stop()
+
+    totals = stats["totals"]
+    prices = stats["prices"]
 
     # ── Top metrics ──
-    total = len(listings)
-    ready    = sum(1 for l in listings if l.get("constructionStatus") == "ready")
-    building = sum(1 for l in listings if l.get("constructionStatus") == "construction")
-    project  = sum(1 for l in listings if l.get("constructionStatus") == "project")
-    on_sale  = sum(1 for l in listings if l.get("salesStatus") == "available")
-    with_price = [l["minPrice"] for l in listings if l.get("minPrice")]
+    total    = totals["total"]
+    ready    = totals["ready"]
+    building = totals["building"]
+    project  = totals["project"]
+    on_sale  = totals["on_sale"]
 
     cols = st.columns(5)
     cols[0].metric("Всего ЖК", total)
@@ -161,12 +176,9 @@ with tab_stats:
 
     with col_r:
         st.markdown("#### По районам (топ-10)")
-        district_counts: dict[str, int] = {}
-        for l in listings:
-            d = l.get("subLocalityNominative") or "Другое / пригород"
-            district_counts[d] = district_counts.get(d, 0) + 1
-        top = sorted(district_counts.items(), key=lambda x: -x[1])[:10]
-        df_dist = pd.DataFrame(top, columns=["Район", "ЖК"]).set_index("Район")
+        df_dist = pd.DataFrame(stats["districts"]).rename(
+            columns={"name": "Район", "count": "ЖК"}
+        ).set_index("Район")
         st.bar_chart(df_dist)
 
     st.divider()
@@ -174,69 +186,44 @@ with tab_stats:
     # ── Price distribution ──
     st.markdown("#### Ценовое распределение")
 
-    if with_price:
-        prices_sorted = sorted(with_price)
-        n = len(prices_sorted)
-        brackets = [
-            ("до 20 млн",  0,           20_000_000),
-            ("20–40 млн",  20_000_001,  40_000_000),
-            ("40–80 млн",  40_000_001,  80_000_000),
-            ("80–150 млн", 80_000_001, 150_000_000),
-            ("150 млн+",  150_000_001, 9_999_999_999),
-        ]
-        rows = []
-        for label, lo, hi in brackets:
-            count = sum(1 for p in prices_sorted if lo <= p <= hi)
-            rows.append({"Ценовой диапазон": label, "Количество ЖК": count})
-        st.bar_chart(pd.DataFrame(rows).set_index("Ценовой диапазон"))
-
-        p25 = prices_sorted[int(0.25 * n)]
-        med = int(statistics.median(prices_sorted))
-        p75 = prices_sorted[int(0.75 * n)]
+    dist = prices.get("distribution", [])
+    if dist:
+        df_price = pd.DataFrame(dist).rename(
+            columns={"label": "Ценовой диапазон", "count": "Количество ЖК"}
+        ).set_index("Ценовой диапазон")
+        st.bar_chart(df_price)
 
         pcols = st.columns(4)
-        pcols[0].metric("Минимум",         f"{prices_sorted[0]/1_000_000:.1f} млн ₸")
-        pcols[1].metric("25-й перцентиль", f"{p25/1_000_000:.0f} млн ₸")
-        pcols[2].metric("Медиана",         f"{med/1_000_000:.0f} млн ₸")
-        pcols[3].metric("Максимум",        f"{prices_sorted[-1]/1_000_000_000:.2f} млрд ₸")
+        pcols[0].metric("Минимум",         f"{prices['min']/1_000_000:.1f} млн ₸")
+        pcols[1].metric("25-й перцентиль", f"{prices['p25']/1_000_000:.0f} млн ₸")
+        pcols[2].metric("Медиана",         f"{prices['median']/1_000_000:.0f} млн ₸")
+        pcols[3].metric("Максимум",        f"{prices['max']/1_000_000_000:.2f} млрд ₸")
 
     st.divider()
 
     # ── Top cheapest / most expensive ──
     col_cheap, col_exp = st.columns(2)
 
+    STATUS_RU = {"ready": "Сдан", "construction": "Строится", "project": "Проект"}
+
     with col_cheap:
         st.markdown("#### Самые доступные ЖК")
-        cheap = sorted(
-            [l for l in listings if l.get("minPrice")],
-            key=lambda x: x["minPrice"]
-        )[:8]
-        rows_cheap = []
-        for l in cheap:
-            rows_cheap.append({
-                "ЖК": l.get("name", "—"),
-                "Цена от (млн ₸)": round(l["minPrice"] / 1_000_000, 1),
-                "Статус": {"ready": "Сдан", "construction": "Строится", "project": "Проект"}.get(
-                    l.get("constructionStatus"), "—"
-                ),
-            })
+        rows_cheap = [
+            {
+                "ЖК": l["name"],
+                "Цена от (млн ₸)": round(l["price"] / 1_000_000, 1),
+                "Статус": STATUS_RU.get(l["status"], "—"),
+            }
+            for l in stats["cheapest"]
+        ]
         st.dataframe(pd.DataFrame(rows_cheap), hide_index=True, use_container_width=True)
 
     with col_exp:
         st.markdown("#### Самые дорогие ЖК")
-        expensive = sorted(
-            [l for l in listings if l.get("minPrice")],
-            key=lambda x: -x["minPrice"]
-        )[:8]
-        rows_exp = []
-        for l in expensive:
-            price = l["minPrice"]
-            label = f"{price/1_000_000_000:.2f} млрд" if price >= 1_000_000_000 else f"{price/1_000_000:.0f} млн"
-            rows_exp.append({
-                "ЖК": l.get("name", "—"),
-                "Цена от": label + " ₸",
-                "Район": l.get("subLocalityNominative") or "—",
-            })
+        rows_exp = [
+            {"ЖК": l["name"], "Цена от": l["priceLabel"] + " ₸", "Район": l["district"]}
+            for l in stats["most_expensive"]
+        ]
         st.dataframe(pd.DataFrame(rows_exp), hide_index=True, use_container_width=True)
 
 
@@ -269,26 +256,13 @@ with tab_voice:
     if uploaded:
         st.audio(uploaded)
         if st.button("Распознать и найти", type="primary"):
-            suffix = Path(uploaded.name).suffix or ".mp3"
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp.write(uploaded.getvalue())
-                tmp_path = tmp.name
-
             try:
-                with st.spinner("Распознавание речи (Whisper)…"):
-                    from vision.voice import transcribe
-                    transcript = transcribe(tmp_path)
+                with st.spinner("Распознавание и поиск ЖК…"):
+                    result = api_voice(uploaded.getvalue(), uploaded.name, k_voice)
 
-                st.success(f"Распознанный текст: **{transcript}**")
-
-                with st.spinner("Поиск ЖК…"):
-                    chain = get_rag_chain(k_voice)
-                    answer = chain.invoke(transcript)
-
+                st.success(f"Распознанный текст: **{result['transcript']}**")
                 st.markdown("### Ответ")
-                st.markdown(answer)
+                st.markdown(result["answer"])
 
             except Exception as e:
                 st.error(f"Ошибка: {e}")
-            finally:
-                os.unlink(tmp_path)

@@ -77,7 +77,20 @@ python3 -m rag.ingest
 # Creates: qdrant_db/  (local vector database)
 ```
 
-### 4. Run the web frontend
+### 4a. Run the Next.js frontend (recommended)
+
+```bash
+# Terminal 1 — FastAPI backend
+uvicorn api.server:app --reload --port 8000
+
+# Terminal 2 — Next.js dev server
+cd frontend
+npm install
+npm run dev
+# Opens at http://localhost:3000
+```
+
+### 4b. Run the Streamlit frontend (alternative)
 
 ```bash
 streamlit run app.py

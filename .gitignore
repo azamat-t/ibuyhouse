@@ -38,6 +38,10 @@ vision_descriptions.json
 # macOS
 .DS_Store
 
+# Next.js build output
+frontend/.next/
+frontend/node_modules/
+
 # Jupyter
 .ipynb_checkpoints/
 *.ipynb
