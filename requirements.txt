@@ -1,0 +1,20 @@
+requests
+
+# RAG pipeline
+langchain>=0.3
+langchain-openai>=0.2
+langchain-anthropic>=0.3
+langchain-qdrant>=0.2
+qdrant-client>=1.12
+python-dotenv>=1.0
+langsmith>=0.2
+
+# Agent / LangGraph
+langgraph>=0.3
+
+# MCP server
+mcp[cli]>=1.0
+
+# Web frontend
+streamlit>=1.35
+pandas>=2.0
