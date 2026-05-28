@@ -375,5 +375,24 @@ def _stats_price(listings: list) -> str:
     return "\n".join(lines)
 
 
+@mcp.tool()
+def get_2gis_reviews(building_name: str) -> str:
+    """Рейтинг и отзывы с 2GIS для жилого комплекса в Алматы.
+
+    Возвращает средний рейтинг, количество оценок и (при наличии TWOGIS_API_KEY)
+    топ-5 текстовых отзывов жителей.
+
+    Args:
+        building_name: Название ЖК, например «Estet», «Benelux», «Mereke».
+
+    Returns:
+        Форматированная строка с рейтингом, количеством отзывов и их текстом.
+    """
+    import sys
+    sys.path.insert(0, str(_ROOT))
+    from agent.twogis import fetch_2gis_reviews
+    return fetch_2gis_reviews(building_name)
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

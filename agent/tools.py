@@ -329,7 +329,26 @@ def analyze_building_image(building_id: int) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Tool 6: 2GIS reviews and rating
+# ---------------------------------------------------------------------------
+
+@tool
+def get_2gis_reviews(building_name: str) -> str:
+    """Fetch average rating and top reviews from 2GIS for an apartment complex in Almaty.
+
+    Use this whenever the user asks about reviews, ratings, resident opinions,
+    reputation, or quality of life in a specific complex. Also useful as an
+    additional trust signal alongside listing data.
+
+    Args:
+        building_name: Name of the apartment complex, e.g. 'Estet', 'Benelux', 'Mereke'.
+    """
+    from agent.twogis import fetch_2gis_reviews
+    return fetch_2gis_reviews(building_name)
+
+
 # All tools the agent can use
-ALL_TOOLS = [semantic_search, filter_listings, get_building_details, analyze_building_image, contact_developer]
+ALL_TOOLS = [semantic_search, filter_listings, get_building_details, analyze_building_image, contact_developer, get_2gis_reviews]
 # Tools that run automatically (no human confirmation needed)
-AUTO_TOOLS = [semantic_search, filter_listings, get_building_details, analyze_building_image]
+AUTO_TOOLS = [semantic_search, filter_listings, get_building_details, analyze_building_image, get_2gis_reviews]

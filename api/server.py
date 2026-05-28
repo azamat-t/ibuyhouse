@@ -65,6 +65,16 @@ def get_listings() -> list:
     return _listings
 
 
+def _find_building_in_question(question: str) -> str | None:
+    """Return the first listing name found verbatim in the question, or None."""
+    q_lower = question.lower()
+    for listing in get_listings():
+        name = listing.get("name", "")
+        if name and name.lower() in q_lower:
+            return name
+    return None
+
+
 # ── Request / Response models ─────────────────────────────────────────────────
 
 class ChatRequest(BaseModel):
@@ -102,6 +112,14 @@ async def chat(req: ChatRequest):
         raise HTTPException(400, "question is required")
     try:
         answer = get_chain(req.k).invoke(req.question)
+
+        # Enrich with 2GIS reviews when a specific building name is found
+        building = _find_building_in_question(req.question)
+        if building:
+            from agent.twogis import fetch_2gis_reviews
+            reviews_block = fetch_2gis_reviews(building)
+            answer = f"{answer}\n\n---\n{reviews_block}"
+
         return {"answer": answer}
     except Exception as e:
         raise HTTPException(500, str(e))
