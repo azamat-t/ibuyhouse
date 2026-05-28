@@ -194,6 +194,47 @@ async def voice(file: UploadFile = File(...), k: int = 6):
         os.unlink(tmp_path)
 
 
+class MortgageAdvisorRequest(BaseModel):
+    question: str
+    user_profile: dict
+    eligible_programs: list
+
+
+_MORTGAGE_SYSTEM = """Ты — эксперт по ипотечному кредитованию в Казахстане.
+Отвечай на русском языке. Помоги пользователю выбрать оптимальную ипотечную программу.
+
+Учитывай его профиль:
+{profile}
+
+Подходящие программы для него:
+{programs}
+
+Правила:
+- Давай конкретные советы с цифрами
+- Объясняй разницу между программами простым языком
+- Если доход недостаточен — предупреди
+- Упоминай требования к документам и условиям одобрения
+- Если задан общий вопрос — уточни детали (доход, есть ли дети, первичный/вторичный рынок)
+- Формула аннуитетного платежа: M = P × r(1+r)^n / ((1+r)^n - 1), где r = ставка/12/100, n = месяцы
+"""
+
+@app.post("/api/mortgage-advisor")
+async def mortgage_advisor(req: MortgageAdvisorRequest):
+    from langchain_anthropic import ChatAnthropic
+    from langchain_core.messages import SystemMessage, HumanMessage
+
+    profile_str = "\n".join(f"  {k}: {v}" for k, v in req.user_profile.items())
+    programs_str = "\n".join(
+        f"  - {p['name']} ({p['bank']}): {p['rate']}%, платёж {p['monthly_payment']:,} ₸/мес, переплата {p['overpay_mln']} млн ₸"
+        for p in req.eligible_programs
+    ) or "  Нет подходящих программ по заданным параметрам"
+
+    llm = ChatAnthropic(model="claude-sonnet-4-6", temperature=0.3, max_tokens=1024)
+    system = _MORTGAGE_SYSTEM.format(profile=profile_str, programs=programs_str)
+    response = llm.invoke([SystemMessage(content=system), HumanMessage(content=req.question)])
+    return {"answer": response.content}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("api.server:app", host="0.0.0.0", port=8000, reload=True)
